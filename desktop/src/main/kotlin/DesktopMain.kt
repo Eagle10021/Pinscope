@@ -108,15 +108,34 @@ fun main() {
             vm.close(); exitApplication()
         }
         var about by remember { mutableStateOf(false) }
+        remember(dark) { styleMenus(dark); true }
 
         Window(onCloseRequest = ::quit, title = "Pinscope", icon = icon, state = state) {
             window.minimumSize = java.awt.Dimension(900, 600)
+            androidx.compose.runtime.LaunchedEffect(dark) { javax.swing.SwingUtilities.updateComponentTreeUI(window) }
             DesktopMenu(vm, dark, onDark = { dark = it; prefs.edit().putBoolean("dark", it).apply() }, onAbout = { about = true }, onQuit = ::quit)
             CompositionLocalProvider(LocalContext provides ctx) {
                 PinscopeTheme(dark) { App(vm); if (about) AboutDialog { about = false } }
             }
         }
     }
+}
+
+// The menu bar is a Swing component: give it the app's colours instead of the system's white
+private fun styleMenus(dark: Boolean) {
+    val bg = java.awt.Color(if (dark) 0xFF151E28.toInt() else 0xFFF9FAFC.toInt(), true)
+    val fg = java.awt.Color(if (dark) 0xFFE3E9EF.toInt() else 0xFF18212B.toInt(), true)
+    val sel = java.awt.Color(if (dark) 0xFF2B3642.toInt() else 0xFFD5E4F5.toInt(), true)
+    for (k in listOf("MenuBar", "Menu", "MenuItem", "CheckBoxMenuItem", "PopupMenu", "Separator")) {
+        javax.swing.UIManager.put("$k.background", bg); javax.swing.UIManager.put("$k.foreground", fg)
+    }
+    for (k in listOf("Menu", "MenuItem", "CheckBoxMenuItem")) {
+        javax.swing.UIManager.put("$k.selectionBackground", sel); javax.swing.UIManager.put("$k.selectionForeground", fg)
+        javax.swing.UIManager.put("$k.acceleratorForeground", fg); javax.swing.UIManager.put("$k.acceleratorSelectionForeground", fg)
+        javax.swing.UIManager.put("$k.disabledForeground", java.awt.Color(0xFF7F8A98.toInt(), true))
+    }
+    javax.swing.UIManager.put("PopupMenu.border", javax.swing.BorderFactory.createLineBorder(sel))
+    javax.swing.UIManager.put("MenuBar.border", javax.swing.BorderFactory.createEmptyBorder())
 }
 
 @Composable
@@ -168,7 +187,8 @@ private fun AboutDialog(onClose: () -> Unit) {
 internal fun App(vm: AppViewModel) {
     val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value }
     CompositionLocalProvider(LocalWide provides (widthDp >= 1100), LocalRail provides true) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+        Column(Modifier.fillMaxSize()) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 val link by vm.bench.link.collectAsState()
                 val immersive = vm.tab == Tab.BENCH && (vm.editingSketch != null || vm.sim != null)
@@ -185,6 +205,7 @@ internal fun App(vm: AppViewModel) {
                 if (pin != null && vm.tab == Tab.BOARD) PinPanel(vm, pin)
             }
             StatusBar(vm)
+        }
         }
     }
 }
