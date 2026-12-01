@@ -127,13 +127,14 @@ fun BenchScreen(vm: AppViewModel) {
             }
             return@Column
         }
-        val tabs = if (mode == BenchMode.SERIAL) listOf("Monitor", "Plotter", "Sketches") else listOf("Pins", "Plotter", "Sketches")
+        val tabs = (if (mode == BenchMode.SERIAL) listOf("Monitor", "Plotter", "Sketches") else listOf("Pins", "Plotter", "Sketches")) + "Node-RED"
         if (sub >= tabs.size) sub = 0
         PrimaryTabRow(selectedTabIndex = sub, containerColor = Color.Transparent) {
             tabs.forEachIndexed { i, t -> Tab(selected = sub == i, onClick = { sub = i }, text = { Text(t) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Box(Modifier.weight(1f)) {
             when {
+                sub == 3 -> NodeRedTab(vm)
                 sub == 2 -> SketchesTab(vm)
                 sub == 1 -> Plotter(vm)
                 mode == BenchMode.SERIAL -> Monitor(vm, connected)

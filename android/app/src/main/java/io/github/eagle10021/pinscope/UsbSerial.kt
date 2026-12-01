@@ -11,8 +11,6 @@ import kotlin.concurrent.thread
 
 // Minimal USB serial for Arduino boards: CDC-ACM (ATmega16U2, genuine boards) and WCH CH340 (many clones).
 
-enum class ChipKind(val label: String) { CDC("ATmega16U2 (USB CDC)"), CH340("CH340") }
-
 object UsbIds {
     const val ARDUINO_A = 0x2341
     const val ARDUINO_B = 0x2A03
@@ -41,11 +39,12 @@ object UsbIds {
 
 class UsbSerialPort(
     private val manager: UsbManager,
-    val device: UsbDevice,
+    override val board: BoardInfo,
     private val onData: (ByteArray) -> Unit,
     private val onError: (String) -> Unit,
-) {
-    val kind = UsbIds.kindOf(device) ?: throw IOException("Not a supported serial device")
+) : SerialIo {
+    val device = board.handle as UsbDevice
+    override val kind = UsbIds.kindOf(device) ?: throw IOException("Not a supported serial device")
     private var conn: UsbDeviceConnection? = null
     private var claimed = mutableListOf<UsbInterface>()
     private var epIn: UsbEndpoint? = null
@@ -54,13 +53,13 @@ class UsbSerialPort(
     @Volatile private var running = false
     private var reader: Thread? = null
 
-    fun open(baud: Int) {
+    override fun open(baud: Int) {
         val c = manager.openDevice(device) ?: throw IOException("Could not open the USB device")
         conn = c
         try {
             when (kind) {
                 ChipKind.CDC -> openCdc(c, baud)
-                ChipKind.CH340 -> openCh340(c, baud)
+                else -> openCh340(c, baud)
             }
         } catch (e: Exception) {
             close(); throw e
@@ -129,7 +128,7 @@ class UsbSerialPort(
         if (epIn == null || epOut == null) throw IOException("No bulk endpoints")
     }
 
-    fun setBaud(baud: Int) {
+    override fun setBaud(baud: Int) {
         val c = conn ?: return
         when (kind) {
             ChipKind.CDC -> {
@@ -139,12 +138,12 @@ class UsbSerialPort(
                 )
                 c.controlTransfer(0x21, 0x20, 0, controlIndex, b, b.size, 1000)
             }
-            ChipKind.CH340 -> chBaud(baud)
+            else -> chBaud(baud)
         }
     }
 
     // Pulses DTR, which resets the board (same as pressing its reset button)
-    fun resetBoard() {
+    override fun resetBoard() {
         val c = conn ?: return
         when (kind) {
             ChipKind.CDC -> {
@@ -152,14 +151,14 @@ class UsbSerialPort(
                 Thread.sleep(120)
                 c.controlTransfer(0x21, 0x22, 0x03, controlIndex, null, 0, 1000)
             }
-            ChipKind.CH340 -> {
+            else -> {
                 chOut(0xA4, 0xFFFF, 0); Thread.sleep(120); chOut(0xA4, LINES_ON, 0)
             }
         }
     }
 
     @Synchronized
-    fun write(bytes: ByteArray) {
+    override fun write(bytes: ByteArray) {
         val c = conn ?: return
         val ep = epOut ?: return
         var off = 0
@@ -186,7 +185,7 @@ class UsbSerialPort(
         }
     }
 
-    fun close() {
+    override fun close() {
         running = false
         reader?.join(400)
         reader = null

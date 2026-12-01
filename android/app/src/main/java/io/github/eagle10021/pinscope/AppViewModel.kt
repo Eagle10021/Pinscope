@@ -15,20 +15,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-enum class Tab { SCAN, BOARD, PARTS, BENCH }
-enum class ScanStage { EMPTY, CAMERA, ALIGN, EXPLORE }
-
-// What the board views highlight
-sealed interface Filter {
-    data object All : Filter
-    data object Kit : Filter
-    data class Tag(val tag: String) : Filter
-    data class Part(val id: String) : Filter
-}
-
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val kit = KitData.load(app)
-    val bench = Bench(app, viewModelScope)
+    val bench = Bench(AndroidBenchHost(app), viewModelScope)
+    private val versionName = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "0"
+    val nodeRed = NodeRedLink(viewModelScope, bench, "android", versionName)
     val opencv = runCatching { org.opencv.android.OpenCVLoader.initLocal() }.getOrDefault(false)
     val detector = BoardDetector(kit).apply {
         debug = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -36,6 +27,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     private val prefs = app.getSharedPreferences("pinscope", 0)
     private val filesDir = app.filesDir
+    // where the Node-RED link connects, and whether it was on last time
+    var nodeRedUrl: String
+        get() = prefs.getString("nodeRedUrl", "") ?: ""
+        set(v) { prefs.edit().putString("nodeRedUrl", v).apply() }
+    fun setNodeRed(on: Boolean, url: String) {
+        nodeRedUrl = url
+        prefs.edit().putBoolean("nodeRedOn", on).apply()
+        if (on) nodeRed.start(url) else nodeRed.stop()
+    }
+    init { if (prefs.getBoolean("nodeRedOn", false) && nodeRedUrl.isNotBlank()) nodeRed.start(nodeRedUrl) }
     // The user's own board, learned from an aligned photo
     @Volatile private var learnedMemory: BoardMemory? = null
     // Shipped ELEGOO Mega 2560 memory, used until the user teaches their own board
@@ -267,15 +268,5 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         tab = if (photo != null) Tab.SCAN else Tab.BOARD
     }
 
-    override fun onCleared() { bench.close() }
+    override fun onCleared() { nodeRed.stop(); bench.close() }
 }
-
-// Whether a pin stands out under the current filter, and in which colour
-fun pinHighlight(pin: Pin, filter: Filter, kit: KitData, colors: PinColors): Color? = when (filter) {
-    Filter.All -> null
-    Filter.Kit -> pin.uses.firstOrNull()?.takeIf { !pin.isPower }?.let { kit.part(it.part) }?.let { colors.forCategory(it.catKey) }
-    is Filter.Tag -> if (filter.tag in pin.tags) colors.forTag(filter.tag) else null
-    is Filter.Part -> kit.part(filter.id)?.takeIf { pin.ref in it.refs }?.let { colors.forCategory(it.catKey) }
-}
-
-fun filterActive(filter: Filter) = filter != Filter.All

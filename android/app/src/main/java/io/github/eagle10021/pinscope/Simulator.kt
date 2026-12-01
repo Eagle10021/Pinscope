@@ -139,6 +139,12 @@ class Simulator(val kit: KitData, image: ByteArray, val name: String) {
                 for ((part, role) in listeners[n]) part.onEdge(role, lv)
             }
         }
+        avr.onDdrWrite = { p, changed ->
+            for (b in 0 until 8) if (changed shr b and 1 == 1) {
+                val n = pinOfPort(p, b) ?: continue
+                for ((part, role) in listeners[n]) part.onDirection(role)
+            }
+        }
         avr.beforeAdc = { ch -> for (p in parts) p.beforeAdc(ch) }
         avr.onTimerWrite = { for (p in parts) p.onPwm() }
         avr.twiBus = object : Avr.TwiBus {
@@ -301,6 +307,7 @@ abstract class SimPart(val type: PartType, val pins: IntArray) {
     open fun attach() {}
     open fun reset() {}
     open fun onEdge(role: Int, level: Int) {}
+    open fun onDirection(role: Int) {}   // the sketch switched the pin between input and output
     open fun frame() {}               // ~30 times a second, on the simulator thread
     open fun onPwm() {}               // the sketch changed a timer (PWM duty or frequency)
     open fun beforeAdc(ch: Int) {}    // an analog reading is about to be taken
@@ -684,6 +691,8 @@ class Keypad(pins: IntArray) : SimPart(PartType.KEYPAD, pins), Switch {
     val labels = listOf("1", "2", "3", "A", "4", "5", "6", "B", "7", "8", "9", "C", "*", "0", "#", "D")
     fun press(k: Int) = sim.post { pressedKey = k; update() }
     override fun onEdge(role: Int, level: Int) = update()
+    // the Keypad library turns a column into an output that is already LOW, which is not an edge
+    override fun onDirection(role: Int) = update()
     private fun update() {
         for (i in 0 until 8) sim.drive(pins[i], null)
         val k = pressedKey; if (k < 0) return
@@ -728,6 +737,8 @@ class Ultrasonic(pins: IntArray) : SimPart(PartType.HCSR04, pins) {
 class Dht11(pins: IntArray) : SimPart(PartType.DHT11, pins) {
     @Volatile var tempC = 22f; @Volatile var humidity = 45f; @Volatile var reads = 0
     private var lowAt = -1L
+    // a pin that starts as an output already LOW (the first read of a sketch that never pulled it up) is no edge
+    override fun onDirection(role: Int) { if (sim.isOutput(pins[0]) && sim.level(pins[0]) == 0) lowAt = sim.now }
     override fun onEdge(role: Int, level: Int) {
         if (level == 0 && sim.isOutput(pins[0])) { lowAt = sim.now; return }
         if (level == 1 && lowAt >= 0 && sim.us(sim.now - lowAt) > 15000) { lowAt = -1; respond() } else if (level == 1) lowAt = -1

@@ -26,6 +26,16 @@ class PartsTest {
         assertTrue(s.serialText(), s.serialText().contains("cm:42") || s.serialText().contains("cm:41"))
     }
 
+    @Test fun keypad() {
+        val s = sim("keypad"); val k = s.with(Keypad(intArrayOf(22, 23, 24, 25, 26, 27, 28, 29)))
+        s.seconds(0.1)
+        // "5" is row 2, column 2; the library only sees it while it holds that column LOW
+        k.press(5); s.seconds(0.2); k.press(-1); s.seconds(0.1)
+        k.press(15); s.seconds(0.2); k.press(-1); s.seconds(0.1)
+        println("Keypad: " + s.serialText().lines().take(3))
+        assertTrue(s.serialText(), s.serialText().contains("key:5") && s.serialText().contains("key:D"))
+    }
+
     @Test fun lcd1602() {
         val s = sim("lcd"); val l = s.with(Lcd(intArrayOf(7, 8, 9, 10, 11, 12)))
         s.seconds(0.5)

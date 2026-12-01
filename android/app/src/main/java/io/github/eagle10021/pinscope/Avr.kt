@@ -38,6 +38,7 @@ class Avr(image: ByteArray) {
     // ---------- outside world ----------
     var onSerial: ((Int) -> Unit)? = null           // a byte sent by the sketch on Serial (USART0)
     var onPortWrite: ((port: Int, old: Int, new: Int) -> Unit)? = null
+    var onDdrWrite: ((port: Int, changed: Int) -> Unit)? = null   // pins switched between input and output (bit mask)
     private val rx = ArrayDeque<Int>()
     fun serialIn(bytes: ByteArray) { synchronized(rx) { bytes.forEach { rx.addLast(it.toInt() and 0xFF) } }; irqDue = true }
 
@@ -280,10 +281,13 @@ class Avr(image: ByteArray) {
             val p = portIndex(a)
             if (p >= 0) {
                 val before = pinLevels(p)
+                val ddrBefore = ddr(p)
                 if (a == portBase[p]) data[portBase[p] + 2] = data[portBase[p] + 2] xor v  // writing PINx toggles PORTx
                 else data[a] = v
                 val after = pinLevels(p)
                 if (before != after) { onPortWrite?.invoke(p, before, after) }
+                // a pin can become an output at the level it already had, which is no edge
+                if (ddr(p) != ddrBefore) onDdrWrite?.invoke(p, ddr(p) xor ddrBefore)
                 return
             }
         }

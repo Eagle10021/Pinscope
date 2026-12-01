@@ -46,3 +46,11 @@ Get the APK from [Releases](https://github.com/Eagle10021/Pinscope/releases) and
 - The Arduino core and bundled libraries keep their own licences (LGPL, MIT, BSD, Unlicense, CC BY 3.0). StandardFirmata is LGPL 2.1. The Arduino IDE's built-in examples are public domain; library examples follow their library's licence.
 
 Made by [Arshdeep Sahota](https://manifest.01blue.org). The app's own code is MIT licensed.
+
+## Node-RED
+
+The bench can stream serial lines, pin changes and uploads to a Node-RED flow and take commands back. See [docs/NODE-RED.md](docs/NODE-RED.md).
+
+## Linux
+
+A desktop build of the Board, Parts and Bench pages is packaged as an AppImage. See [docs/DESKTOP.md](docs/DESKTOP.md).

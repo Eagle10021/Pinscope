@@ -1,0 +1,52 @@
+name: Linux AppImage
+
+# Builds the desktop app as an AppImage. Run it by hand from the Actions tab, or push a tag such as v0.1.2-beta
+# and the AppImage is attached to that tag's release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04   # an older glibc, so the AppImage runs on older distributions too
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'   # includes jpackage
+
+      - name: Libraries the tests need to draw
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1 libgl1 libxrender1 libxtst6 libxi6
+
+      - name: Tests
+        working-directory: desktop
+        run: ./gradlew --no-daemon test
+
+      - name: Get appimagetool
+        run: |
+          curl -fL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+
+      - name: Build the AppImage
+        working-directory: desktop
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+          PINSCOPE_JDK: ${{ env.JAVA_HOME }}
+        run: ./build-appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pinscope-AppImage
+          path: desktop/dist/*.AppImage
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" desktop/dist/*.AppImage --clobber

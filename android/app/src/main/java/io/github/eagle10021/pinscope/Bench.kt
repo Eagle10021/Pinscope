@@ -1,13 +1,5 @@
 package io.github.eagle10021.pinscope
 
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbManager
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -121,9 +113,8 @@ class History(private val cap: Int = 4000) {
     @Synchronized fun clear() { analog.clear(); digital.clear() }
 }
 
-class Bench(private val context: Context, private val scope: CoroutineScope) {
+class Bench(private val host: BenchHost, private val scope: CoroutineScope) {
     val history = History()
-    private val usb = context.getSystemService(UsbManager::class.java)
 
     private val _link = MutableStateFlow<Conn>(Conn.NoBoard)
     val link: StateFlow<Conn> = _link
@@ -166,7 +157,7 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
     var baud = MutableStateFlow(9600)
     val paused = MutableStateFlow(false)
 
-    private var port: UsbSerialPort? = null
+    private var port: SerialIo? = null
     private val log = ArrayDeque<LogLine>()
     private var nextId = 0L
     private val partial = ByteArrayOutputStream()
@@ -214,31 +205,20 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
         }
     })
 
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, intent: Intent) {
-            when (intent.action) {
-                ACTION_PERMISSION -> {
-                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                    if (granted && pendingConnect) connect()
-                    else if (!granted) { pendingConnect = false; _link.value = Conn.Failed("USB access was not allowed") }
-                }
-                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
-                    val d = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
-                    if (d != null && d == port?.device) disconnect("The board was unplugged")
-                    else refresh()
-                }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> refresh()
-            }
+    private val boardEvents = object : BoardEvents {
+        override fun permissionResult(granted: Boolean) {
+            if (granted && pendingConnect) connect()
+            else if (!granted) { pendingConnect = false; _link.value = Conn.Failed("USB access was not allowed") }
         }
+        override fun detached(board: BoardInfo?) {
+            if (board != null && board.handle == port?.board?.handle) disconnect("The board was unplugged")
+            else refresh()
+        }
+        override fun attached() = refresh()
     }
 
     init {
-        val f = IntentFilter().apply {
-            addAction(ACTION_PERMISSION)
-            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-        }
-        ContextCompat.registerReceiver(context, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+        host.setListener(boardEvents)
         refresh()
         // Publish batched updates at most 20 times a second
         scope.launch {
@@ -253,33 +233,29 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
 
     fun refresh() {
         if (port != null) return
-        val d = UsbIds.find(usb)
+        val d = host.findBoard()
         val cur = _link.value
         if (cur is Conn.Asking || cur is Conn.Connecting) return
-        _link.value = if (d != null) Conn.Found(UsbIds.describe(d)) else if (cur is Conn.Failed) cur else Conn.NoBoard
+        _link.value = if (d != null) Conn.Found(d.name) else if (cur is Conn.Failed) cur else Conn.NoBoard
     }
 
     fun connect() {
         if (port != null) return
-        val d = UsbIds.find(usb) ?: run { _link.value = Conn.Failed("No Arduino board found. Connect it with a USB-C OTG cable or adapter."); return }
-        if (!usb.hasPermission(d)) {
+        val d = host.findBoard() ?: run { _link.value = Conn.Failed("No Arduino board found. Connect it with a USB-C OTG cable or adapter."); return }
+        if (!host.hasPermission(d)) {
             pendingConnect = true
             _link.value = Conn.Asking
-            val pi = PendingIntent.getBroadcast(
-                context, 0, Intent(ACTION_PERMISSION).setPackage(context.packageName),
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            usb.requestPermission(d, pi)
+            host.requestPermission(d)
             return
         }
         pendingConnect = false
-        val name = UsbIds.describe(d)
+        val name = d.name
         val m = mode.value
         val rate = if (m == BenchMode.FIRMATA) 57600 else baud.value
         _link.value = Conn.Connecting(name)
         scope.launch(Dispatchers.IO) {
             try {
-                val p = UsbSerialPort(usb, d, ::onBytes) { msg -> scope.launch { disconnect(msg) } }
+                val p = host.newPort(d, ::onBytes) { msg -> scope.launch { disconnect(msg) } }
                 p.open(rate)
                 port = p
                 partial.reset()
@@ -420,7 +396,7 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
 
     // Puts StandardFirmata on the board (bundled), then connects in Firmata mode
     fun installFirmata() {
-        val image = runCatching { IntelHex.parse(context.assets.open("sketches/StandardFirmata.hex").bufferedReader().use { it.readText() }) }.getOrNull() ?: return
+        val image = runCatching { IntelHex.parse(host.openAsset("sketches/StandardFirmata.hex").bufferedReader().use { it.readText() }) }.getOrNull() ?: return
         flash(image, "StandardFirmata", BenchMode.FIRMATA, null)
     }
 
@@ -444,19 +420,19 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
         if (scopeJob?.isActive == true) return
         scopeJob = scope.launch(Dispatchers.IO) {
             _scopeState.value = FastScopeState.CHECKING
-            val d = UsbIds.find(usb) ?: run { _scopeState.value = FastScopeState.OFF; return@launch }
-            if (!usb.hasPermission(d)) { _scopeState.value = FastScopeState.OFF; kotlinx.coroutines.withContext(Dispatchers.Main) { connect() }; return@launch }
+            val d = host.findBoard() ?: run { _scopeState.value = FastScopeState.OFF; return@launch }
+            if (!host.hasPermission(d)) { _scopeState.value = FastScopeState.OFF; kotlinx.coroutines.withContext(Dispatchers.Main) { connect() }; return@launch }
             firmataJob?.cancel()
             port?.let { old -> port = null; old.close() }
             _firmata.value = FirmataState()
             val inbox = java.util.concurrent.LinkedBlockingQueue<Byte>()
             scopeRx = { b -> for (x in b) inbox.offer(x) }
-            val p = UsbSerialPort(usb, d, ::onBytes) { }
+            val p = host.newPort(d, ::onBytes) { }
             try {
                 p.open(1_000_000)
                 port = p
                 mode.value = BenchMode.SERIAL; baud.value = 1_000_000
-                _link.value = Conn.Connected(UsbIds.describe(d), p.kind, BenchMode.SERIAL, 1_000_000)
+                _link.value = Conn.Connected(d.name, p.kind, BenchMode.SERIAL, 1_000_000)
                 delay(1800) // the board resets on connect
                 // is the sketch there?
                 var ok = false
@@ -498,7 +474,7 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
 
     fun installFastScope() {
         stopFastScope()
-        val image = runCatching { IntelHex.parse(context.assets.open("sketches/PinscopeScope.hex").bufferedReader().use { it.readText() }) }.getOrNull() ?: return
+        val image = runCatching { IntelHex.parse(host.openAsset("sketches/PinscopeScope.hex").bufferedReader().use { it.readText() }) }.getOrNull() ?: return
         _scopeState.value = FastScopeState.OFF
         flash(image, "Pinscope fast scope", null, null)
     }
@@ -521,22 +497,22 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
     // ---------- uploading sketches ----------
     // Sketches the app ships (StandardFirmata, the scope, the quick-start examples) can be put back any time, so they are not backed up
     private fun isBundled(image: ByteArray): Boolean = runCatching {
-        context.assets.list("sketches")!!.filter { it.endsWith(".hex") }.any { f ->
-            val b = IntelHex.parse(context.assets.open("sketches/$f").bufferedReader().use { it.readText() })
+        host.listAssets("sketches").filter { it.endsWith(".hex") }.any { f ->
+            val b = IntelHex.parse(host.openAsset("sketches/$f").bufferedReader().use { it.readText() })
             var end = b.size; while (end > 0 && b[end - 1] == 0xFF.toByte()) end--
             b.copyOf(end).contentEquals(image)
         }
     }.getOrDefault(false)
 
-    fun backups(): List<java.io.File> = java.io.File(context.filesDir, "backups").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+    fun backups(): List<java.io.File> = java.io.File(host.filesDir, "backups").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
 
     fun clearUpload() { if (_upload.value !is UploadState.Running) _upload.value = UploadState.Idle }
 
     // Flashes an image onto the Mega, then reconnects in the mode the sketch needs
     fun flash(image: ByteArray, name: String, afterMode: BenchMode?, afterBaud: Int?) {
         if (_upload.value is UploadState.Running) return
-        val d = UsbIds.find(usb) ?: run { _upload.value = UploadState.Failed(name, "No Arduino board found. Connect it with a USB-C OTG cable or adapter."); return }
-        if (!usb.hasPermission(d)) {
+        val d = host.findBoard() ?: run { _upload.value = UploadState.Failed(name, "No Arduino board found. Connect it with a USB-C OTG cable or adapter."); return }
+        if (!host.hasPermission(d)) {
             _upload.value = UploadState.Failed(name, "Allow USB access first: tap Connect once, then upload.")
             connect()
             return
@@ -547,14 +523,14 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
             port?.let { old -> port = null; old.close() }
             _firmata.value = FirmataState()
             val t0 = System.currentTimeMillis()
-            var p: UsbSerialPort? = null
+            var p: SerialIo? = null
             try {
                 val loader = Stk500v2 { bytes -> p?.write(bytes) }
                 stk = loader
-                p = UsbSerialPort(usb, d, ::onBytes) { }
+                p = host.newPort(d, ::onBytes) { }
                 p.open(115200)
                 p.resetBoard()
-                _link.value = Conn.Connecting(UsbIds.describe(d))
+                _link.value = Conn.Connecting(d.name)
                 loader.signOn()
                 val sig = loader.signature()
                 if (sig != Stk500v2.MEGA2560_SIGNATURE) throw java.io.IOException("This is not an ATmega2560 (signature %06X)".format(sig))
@@ -577,7 +553,7 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
                 oldImage = oldImage.copyOf(end)
                 var backupName: String? = null
                 if (oldImage.isNotEmpty() && !oldImage.contentEquals(image) && !isBundled(oldImage)) {
-                    val dir = java.io.File(context.filesDir, "backups").apply { mkdirs() }
+                    val dir = java.io.File(host.filesDir, "backups").apply { mkdirs() }
                     val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date())
                     val f = java.io.File(dir, "Board backup $stamp.hex")
                     f.writeText(IntelHex.write(oldImage))
@@ -619,13 +595,12 @@ class Bench(private val context: Context, private val scope: CoroutineScope) {
     }
 
     fun close() {
-        runCatching { context.unregisterReceiver(receiver) }
+        host.setListener(null)
         port?.close()
         port = null
     }
 
     companion object {
-        const val ACTION_PERMISSION = "io.github.eagle10021.pinscope.USB_PERMISSION"
         val BAUDS = listOf(300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 500000, 1000000)
     }
 }

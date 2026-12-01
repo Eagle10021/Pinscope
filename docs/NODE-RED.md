@@ -1,0 +1,52 @@
+# Node-RED link
+
+Pinscope can stream what the board does to a Node-RED flow and take commands back. It works the same on the
+Android app and on the desktop app. The link is a WebSocket that Pinscope opens to Node-RED; every message is
+one line of JSON text.
+
+## Set up
+
+1. In Node-RED, import `tools/node-red/pinscope-flow.json` (Menu > Import). It has a WebSocket listener on
+   `/pinscope`, debug nodes for what arrives, and buttons that send commands. Deploy it.
+2. In Pinscope open **Bench > Node-RED**, enter `ws://<address of the Node-RED computer>:1880/pinscope`
+   and switch it on. On the same computer use `ws://localhost:1880/pinscope`. Over Tailscale use the machine
+   name. Pinscope reconnects by itself and remembers the address.
+3. Connect the board on the Bench as usual. Serial mode forwards what the sketch prints. Firmata mode also
+   forwards pin and analog changes and accepts pin commands.
+
+## Sent by Pinscope
+
+Every message has `type` and `t` (milliseconds since 1970).
+
+| type | fields | when |
+|---|---|---|
+| `hello` | `app`, `platform` (`android` or `linux`), `version`, `board`, `mode` | the link opens |
+| `status` | `state` (`connected`, `connecting`, `found`, `asking`, `failed`, `none`), `board`, `mode`, `baud`, `message` | the board connection changes |
+| `serial` | `line` | the board printed a line (Serial mode) |
+| `pin` | `pin`, `mode`, `value` | a digital, PWM or servo pin changed (Firmata mode) |
+| `analog` | `pin`, `channel`, `value` (0 to 1023), `volts` | an analog reading changed (Firmata mode) |
+| `upload` | `state` (`running`, `done`, `failed`), `name`, `progress`, `bytes`, `message` | a sketch upload moves on |
+| `scope` | `rateHz`, `triggered`, `min`, `max`, `mean`, `samples` | each fast-scope capture, at most twice a second |
+| `ack` | `cmd`, `ok`, `id`, `message` | a command was handled |
+
+## Accepted by Pinscope
+
+Send a JSON object with `cmd`. An optional `id` comes back in the `ack`.
+
+| cmd | fields | does |
+|---|---|---|
+| `digitalWrite` | `pin`, `value` (0 or 1) | sets an output pin |
+| `analogWrite` | `pin`, `value` (0 to 255) | sets a PWM duty |
+| `servo` | `pin`, `angle` (0 to 180) | moves a servo |
+| `pinMode` | `pin`, `mode` (`input`, `pullup`, `output`, `pwm`, `analog`, `servo`) | changes a pin's mode |
+| `serial` | `text`, `ending` (default a newline) | sends text to the board |
+| `reset` | | resets the board |
+| `connect`, `disconnect` | | connects or releases the board |
+
+The pin commands need the board in Firmata mode (Bench > Pins).
+
+## Example: dashboard fed by a phone
+
+The CST8227 climate dashboard listens on the same path. A Mega that prints one JSON line per second can be
+plugged into a phone or tablet running Pinscope; the phone forwards each line and the dashboard fills in over
+Wi-Fi, with no USB cable to the laptop.

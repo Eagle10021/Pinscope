@@ -132,6 +132,21 @@ fun BoardDiagram(vm: AppViewModel, live: Map<Int, FirmataPin>, modifier: Modifie
     Canvas(
         Modifier.fillMaxSize()
             .penHover { hover = it }
+            // mouse wheel zooms around the pointer
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        if (e.type != androidx.compose.ui.input.pointer.PointerEventType.Scroll) continue
+                        val c = e.changes.first()
+                        val nz = (zoom * (1f - c.scrollDelta.y * 0.12f)).coerceIn(1f, 6f)
+                        pan = c.position - (c.position - pan) * (nz / zoom)
+                        zoom = nz
+                        if (zoom == 1f) pan = Offset.Zero
+                        c.consume()
+                    }
+                }
+            }
             // the pen (or a finger with drawing on) draws a wire; it claims the touch before pan and tap see it
             .pointerInput(Unit) {
                 awaitEachGesture {
