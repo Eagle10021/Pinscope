@@ -50,7 +50,7 @@ fun Modifier.penHover(onHover: (Offset?) -> Unit): Modifier = pointerInput(Unit)
         while (true) {
             val e = awaitPointerEvent(PointerEventPass.Initial)
             val c = e.changes.firstOrNull() ?: continue
-            if (c.type != PointerType.Stylus) continue
+            if (c.type != PointerType.Stylus && c.type != PointerType.Mouse) continue
             when {
                 e.type == PointerEventType.Exit || c.pressed -> onHover(null)
                 e.type == PointerEventType.Enter || e.type == PointerEventType.Move -> onHover(c.position)

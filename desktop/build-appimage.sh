@@ -36,6 +36,7 @@ Name=Pinscope
 Comment=Arduino Mega pin reference, serial bench, simulator and Node-RED link
 Exec=pinscope
 Icon=pinscope
+StartupWMClass=Pinscope
 Categories=Development;Electronics;
 Terminal=false
 DESKTOP

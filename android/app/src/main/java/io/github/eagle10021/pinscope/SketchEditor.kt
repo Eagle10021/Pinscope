@@ -62,6 +62,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -250,7 +254,20 @@ fun SketchEditor(vm: AppViewModel, file: File, onClose: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            // Ctrl+S saves, Ctrl+R or F5 verifies, Ctrl+U uploads, Escape goes back
+            .onPreviewKeyEvent { e ->
+                if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val ctrl = e.isCtrlPressed
+                when {
+                    ctrl && e.key == androidx.compose.ui.input.key.Key.S -> { save(); true }
+                    (ctrl && e.key == androidx.compose.ui.input.key.Key.R) || e.key == androidx.compose.ui.input.key.Key.F5 -> { if (compiling == null) compile(false); true }
+                    ctrl && e.key == androidx.compose.ui.input.key.Key.U -> { if (compiling == null && vm.bench.upload.value !is UploadState.Running) compile(true); true }
+                    else -> false
+                }
+            },
+    ) {
         // top bar
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { save(); onClose() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }

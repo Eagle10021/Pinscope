@@ -137,6 +137,11 @@ fun BenchScreen(vm: AppViewModel) {
                 sub == 3 -> NodeRedTab(vm)
                 sub == 2 -> SketchesTab(vm)
                 sub == 1 -> Plotter(vm)
+                // wide screens: the monitor and the plotter side by side
+                mode == BenchMode.SERIAL && LocalWide.current -> Row(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxSize()) { Monitor(vm, connected) }
+                    Box(Modifier.weight(1f).fillMaxSize()) { Plotter(vm) }
+                }
                 mode == BenchMode.SERIAL -> Monitor(vm, connected)
                 else -> FirmataPins(vm, connected)
             }

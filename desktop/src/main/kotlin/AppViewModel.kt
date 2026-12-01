@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 
 // The app's state on a desktop: the same screens as the phone app, minus the camera pages.
 class AppViewModel(private val appCtx: Context, val scope: CoroutineScope) {
+    val appContext: Context get() = appCtx
     val kit = KitData.load(appCtx)
     val bench = Bench(DesktopBenchHost(appCtx), scope)
     val nodeRed = NodeRedLink(scope, bench, "linux", AppInfo.version)

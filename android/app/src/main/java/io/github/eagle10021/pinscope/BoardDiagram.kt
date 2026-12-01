@@ -7,6 +7,18 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -109,6 +121,13 @@ fun BoardDiagram(vm: AppViewModel, live: Map<Int, FirmataPin>, modifier: Modifie
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var base by remember { mutableStateOf(Triple(0f, 0f, 1f)) } // ox, oy, mm→px
+    val keys = remember { androidx.compose.ui.focus.FocusRequester() }
+    fun zoomAround(at: Offset, factor: Float) {
+        val nz = (zoom * factor).coerceIn(1f, 6f)
+        pan = at - (at - pan) * (nz / zoom)
+        zoom = nz
+        if (zoom == 1f) pan = Offset.Zero
+    }
 
     // Board mm → canvas px. The board is turned so USB is at the top: x runs down, y runs right-to-left.
     fun map(x: Float, y: Float): Offset {
@@ -128,21 +147,39 @@ fun BoardDiagram(vm: AppViewModel, live: Map<Int, FirmataPin>, modifier: Modifie
     var moving by remember { mutableStateOf<Wire?>(null) } // a wire being dragged, drawn in place of the stored one
     var areaSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
-    Box(modifier.onSizeChanged { areaSize = it }) {
+    Box(
+        modifier.onSizeChanged { areaSize = it }
+            .focusRequester(keys).focusable()
+            // keyboard: + and - zoom, 0 fits the board, arrow keys pan
+            .onKeyEvent { e ->
+                if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onKeyEvent false
+                val mid = Offset(areaSize.width / 2f, areaSize.height / 2f)
+                when (e.key) {
+                    androidx.compose.ui.input.key.Key.Plus, androidx.compose.ui.input.key.Key.Equals, androidx.compose.ui.input.key.Key.NumPadAdd -> { zoomAround(mid, 1.25f); true }
+                    androidx.compose.ui.input.key.Key.Minus, androidx.compose.ui.input.key.Key.NumPadSubtract -> { zoomAround(mid, 0.8f); true }
+                    androidx.compose.ui.input.key.Key.Zero, androidx.compose.ui.input.key.Key.NumPad0 -> { zoom = 1f; pan = Offset.Zero; true }
+                    androidx.compose.ui.input.key.Key.DirectionLeft -> { if (zoom > 1f) pan += Offset(60f, 0f); true }
+                    androidx.compose.ui.input.key.Key.DirectionRight -> { if (zoom > 1f) pan -= Offset(60f, 0f); true }
+                    androidx.compose.ui.input.key.Key.DirectionUp -> { if (zoom > 1f) pan += Offset(0f, 60f); true }
+                    androidx.compose.ui.input.key.Key.DirectionDown -> { if (zoom > 1f) pan -= Offset(0f, 60f); true }
+                    else -> false
+                }
+            },
+    ) {
     Canvas(
         Modifier.fillMaxSize()
             .penHover { hover = it }
-            // mouse wheel zooms around the pointer
+            // clicking gives the board the keyboard; Ctrl and the wheel (or a trackpad pinch) zoom around the pointer,
+            // the wheel or a two-finger swipe alone pans a zoomed board
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
-                        val e = awaitPointerEvent()
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press) keys.requestFocus()
                         if (e.type != androidx.compose.ui.input.pointer.PointerEventType.Scroll) continue
                         val c = e.changes.first()
-                        val nz = (zoom * (1f - c.scrollDelta.y * 0.12f)).coerceIn(1f, 6f)
-                        pan = c.position - (c.position - pan) * (nz / zoom)
-                        zoom = nz
-                        if (zoom == 1f) pan = Offset.Zero
+                        if (e.keyboardModifiers.isCtrlPressed || e.keyboardModifiers.isMetaPressed) zoomAround(c.position, 1f - c.scrollDelta.y * 0.12f)
+                        else if (zoom > 1f) pan -= Offset(c.scrollDelta.x, c.scrollDelta.y) * 40f
                         c.consume()
                     }
                 }
@@ -285,6 +322,16 @@ fun BoardDiagram(vm: AppViewModel, live: Map<Int, FirmataPin>, modifier: Modifie
         hover?.let { h ->
             val s = base.third * zoom
             kit.pins.minByOrNull { (map(it.x, it.y) - h).getDistance() }?.takeIf { (map(it.x, it.y) - h).getDistance() < 2.4f * s }?.let { PinHoverCard(it, h, areaSize) }
+        }
+        // zoom controls for a mouse or keyboard
+        androidx.compose.foundation.layout.Column(
+            Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(12.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+        ) {
+            val mid = Offset(areaSize.width / 2f, areaSize.height / 2f)
+            androidx.compose.material3.FilledTonalIconButton(onClick = { zoomAround(mid, 1.4f) }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ZoomIn, "Zoom in") }
+            androidx.compose.material3.FilledTonalIconButton(onClick = { zoomAround(mid, 1f / 1.4f) }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ZoomOut, "Zoom out") }
+            androidx.compose.material3.FilledTonalIconButton(onClick = { zoom = 1f; pan = Offset.Zero }) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.FitScreen, "Fit the board") }
         }
     }
 }

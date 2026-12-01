@@ -30,6 +30,7 @@ class RenderTest {
             File(out, "$name.png").writeBytes(png)
         }
         shot("board")
+        vm.selectedPin = 20; shot("board-pin"); vm.selectedPin = null
         vm.tab = Tab.PARTS; shot("parts")
         vm.tab = Tab.BENCH; shot("bench")
         scene.close()

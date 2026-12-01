@@ -36,7 +36,7 @@ fun desktopLine(line: String): String = line
     .replace("Connect it with a USB-C OTG cable or adapter.", "Connect it with a USB cable.")
     .replace("On this phone", "On this computer")
     .replace("removed from this phone", "removed from this computer")
-    .replace("tap a pin · pinch to zoom · draw wires with a pen", "click a pin · drag from a pin to draw a wire")
+    .replace("tap a pin · pinch to zoom · draw wires with a pen", "click a pin · Ctrl+scroll to zoom · + − 0 keys")
     .let { l -> if (l.contains('"')) l.replace(Regex("""\bTap\b"""), "Click").replace(Regex("""\btap\b"""), "click") else l }
     .replace("import androidx.compose.material3.LinearWavyProgressIndicator", "import androidx.compose.material3.LinearProgressIndicator")
 
@@ -78,7 +78,7 @@ tasks.test {
 compose.desktop {
     application {
         mainClass = "io.github.eagle10021.pinscope.DesktopMainKt"
-        jvmArgs += listOf("--enable-native-access=ALL-UNNAMED")
+        jvmArgs += listOf("--enable-native-access=ALL-UNNAMED", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
         // jpackage comes from a full JDK; PINSCOPE_JDK can point at one when Gradle runs on another
         javaHome = System.getenv("PINSCOPE_JDK") ?: System.getProperty("java.home")
         nativeDistributions {
