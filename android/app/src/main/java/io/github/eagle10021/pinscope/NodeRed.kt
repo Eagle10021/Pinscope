@@ -258,6 +258,17 @@ object NodeRedFinder {
         return out.toList()
     }
 
+    // The firewall rule for the computer that runs Node-RED, using this device's own network (a.b.0.0/16)
+    fun firewallRule(): String {
+        val net = runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+                .flatMap { it.interfaceAddresses }.mapNotNull { it.address as? java.net.Inet4Address }
+                .map { a -> a.address.map { it.toInt() and 0xFF } }
+                .firstOrNull { !(it[0] == 100 && it[1] in 64..127) && it[0] != 169 }?.let { "${it[0]}.${it[1]}.0.0/16" }
+        }.getOrNull() ?: "192.168.0.0/16"
+        return "sudo ufw allow from $net to any port $PORT proto tcp"
+    }
+
     // Looks for Node-RED on port 1880. A hit is "ready" when it also has the Pinscope WebSocket path.
     suspend fun find(
         port: Int = PORT, hosts: List<String> = listOf("127.0.0.1"), subnet: Boolean = true,

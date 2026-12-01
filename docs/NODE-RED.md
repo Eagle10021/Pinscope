@@ -50,3 +50,15 @@ The pin commands need the board in Firmata mode (Bench > Pins).
 The CST8227 climate dashboard listens on the same path. A Mega that prints one JSON line per second can be
 plugged into a phone or tablet running Pinscope; the phone forwards each line and the dashboard fills in over
 Wi-Fi, with no USB cable to the laptop.
+
+## If it will not connect
+
+- Node-RED must be running with the Pinscope flow deployed (`tools/node-red/pinscope-flow.json`, or the CST8227 flow, which has the same `/pinscope` input).
+- From another device, a firewall on the Node-RED computer is the usual cause. On Linux with ufw, run this on that computer once (use your own network in place of `10.70.0.0/16`; Pinscope shows the right line in Bench > Node-RED when it cannot connect):
+
+  ```
+  sudo ufw allow from 10.70.0.0/16 to any port 1880 proto tcp
+  ```
+
+  Over Tailscale: `sudo ufw allow in on tailscale0 to any port 1880 proto tcp`.
+- A board only appears in the data when the Bench is connected to it, or when the simulator is running a sketch that prints.

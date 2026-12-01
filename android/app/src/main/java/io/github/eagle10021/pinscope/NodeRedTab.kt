@@ -102,6 +102,21 @@ fun NodeRedTab(vm: AppViewModel) {
             style = MaterialTheme.typography.bodyMedium,
             color = if (state is NodeRedState.Retrying || state is NodeRedState.Invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         )
+        // a firewall on the Node-RED computer is the usual reason a phone cannot reach it
+        if (state is NodeRedState.Retrying || (!searching && hits.isEmpty() && url.isBlank())) {
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Still not connecting?", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "If the computer running Node-RED has a firewall, it must allow port 1880 from this network. On Linux with ufw, run this there once:",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(NodeRedFinder.firewallRule(), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(4.dp))
         Text("Sent", style = MaterialTheme.typography.titleSmall)
         Text(
