@@ -89,6 +89,8 @@ class Simulator(val kit: KitData, image: ByteArray, val name: String) {
 
     // ---------- UI side ----------
     val serialOut = StringBuilder()
+    // each complete line the sketch prints (the Node-RED link forwards these)
+    @Volatile var onSerialLine: ((String) -> Unit)? = null
     val plot = PlotBuffer()
     @Volatile var plotVersion = 0
     private val plotLine = StringBuilder()
@@ -128,7 +130,7 @@ class Simulator(val kit: KitData, image: ByteArray, val name: String) {
     init {
         avr.onSerial = { b ->
             synchronized(serialOut) { serialOut.append(b.toChar()); if (serialOut.length > 20000) serialOut.delete(0, 5000) }; serialVersion++
-            if (b == '\n'.code) { if (plot.addLine(plotLine.toString())) plotVersion++; plotLine.clear() }
+            if (b == '\n'.code) { if (plot.addLine(plotLine.toString())) plotVersion++; onSerialLine?.invoke(plotLine.toString().trimEnd('\r')); plotLine.clear() }
             else if (plotLine.length < 200) plotLine.append(b.toChar())
         }
         avr.onPortWrite = { p, old, new ->

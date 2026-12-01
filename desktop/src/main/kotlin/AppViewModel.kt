@@ -58,6 +58,8 @@ class AppViewModel(private val appCtx: Context, val scope: CoroutineScope) {
     fun simulate(image: ByteArray, name: String, source: String? = null) {
         sim?.stop()
         val s = Simulator(kit, image, name)
+        s.onSerialLine = { nodeRed.simLine(it) }
+        nodeRed.simInput = { text -> s.send(text) }
         val hints = source?.let { runCatching { SketchParts.hints(it) }.getOrNull() }.orEmpty()
         hints.forEach { h -> s.addPart(createPart(h.type, h.pins).also { SketchParts.configure(it, h.opts) }) }
         val inferred = if (hints.isNotEmpty()) emptyList() else source?.let { runCatching { SketchParts.infer(it) }.getOrNull() }.orEmpty()
@@ -87,7 +89,7 @@ class AppViewModel(private val appCtx: Context, val scope: CoroutineScope) {
         tab = Tab.BENCH
     }
     fun saveSimPartsLater(s: Simulator) { scope.launch { kotlinx.coroutines.delay(300); if (sim === s) saveSimParts() } }
-    fun closeSim() { sim?.stop(); sim = null }
+    fun closeSim() { sim?.stop(); sim = null; nodeRed.simInput = null }
 
     // the parts set-up is remembered between runs
     fun saveSimParts() {

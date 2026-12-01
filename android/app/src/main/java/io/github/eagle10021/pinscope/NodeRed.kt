@@ -48,6 +48,10 @@ class NodeRedLink(
     @Volatile private var socket: WebSocket? = null
     private var job: Job? = null
 
+    // The simulator can stand in for a board: its serial lines go out like a board's, and "serial" commands reach it
+    @Volatile var simInput: ((String) -> Unit)? = null
+    fun simLine(line: String) { send(JSONObject().put("type", "serial").put("line", line).put("source", "simulator")) }
+
     // Connects (and keeps reconnecting every few seconds) until stop() is called
     fun start(rawUrl: String) {
         stop()
@@ -196,7 +200,7 @@ class NodeRedLink(
                 val m = PinMode.entries.firstOrNull { it.name.equals(o.optString("mode"), true) }
                 if (pin >= 0 && m != null) { bench.setPinMode(pin, m); ack(true) } else ack(false, "pin or mode is missing")
             }
-            "serial" -> { bench.sendText(o.optString("text"), o.optString("ending", "\n")); ack(true) }
+            "serial" -> { val sim = simInput; if (sim != null) sim(o.optString("text") + o.optString("ending", "\n")) else bench.sendText(o.optString("text"), o.optString("ending", "\n")); ack(true) }
             "reset" -> { bench.resetBoard(); ack(true) }
             "connect" -> { bench.connect(); ack(true) }
             "disconnect" -> { bench.disconnect(); ack(true) }
@@ -237,7 +241,17 @@ object NodeRedFinder {
                     val b = a.address.map { it.toInt() and 0xFF }
                     val tailscale = b[0] == 100 && b[1] in 64..127
                     if (tailscale || ia.networkPrefixLength >= 30 || b[0] == 169) continue
-                    for (i in 1..254) if (i != b[3]) out += "${b[0]}.${b[1]}.${b[2]}.$i"
+                    // the whole local network (a phone can sit in another /24 of a /19), but never more than a /18
+                    val prefix = maxOf(18, ia.networkPrefixLength.toInt())
+                    val ip = b.fold(0L) { acc, v -> (acc shl 8) or v.toLong() }
+                    val mask = (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
+                    val first = (ip and mask) + 1
+                    val last = (ip and mask) + (mask.inv() and 0xFFFFFFFFL) - 1
+                    // same /24 first, then the rest
+                    val near = (ip and 0xFFFFFF00L)
+                    fun s(v: Long) = "${v shr 24 and 255}.${v shr 16 and 255}.${v shr 8 and 255}.${v and 255}"
+                    for (v in near + 1..near + 254) if (v != ip) out += s(v)
+                    for (v in first..last) if (v != ip && (v and 0xFFFFFF00L) != near && (v and 255L) in 1L..254L) out += s(v)
                 }
             }
         }
@@ -250,7 +264,7 @@ object NodeRedFinder {
         onHit: (NodeRedHit) -> Unit = {},
     ): List<NodeRedHit> = kotlinx.coroutines.coroutineScope {
         val targets = LinkedHashSet<String>().apply { addAll(hosts); if (subnet) addAll(localSubnetHosts()) }
-        val gate = kotlinx.coroutines.sync.Semaphore(64)
+        val gate = kotlinx.coroutines.sync.Semaphore(256)
         val found = java.util.concurrent.CopyOnWriteArrayList<NodeRedHit>()
         targets.map { h -> async(Dispatchers.IO) { gate.acquire(); try { probe(h, port)?.let { found += it; onHit(it) } } finally { gate.release() } } }
             .forEach { it.await() }
@@ -260,7 +274,7 @@ object NodeRedFinder {
     private val probeClient = OkHttpClient.Builder().connectTimeout(1500, TimeUnit.MILLISECONDS).readTimeout(1500, TimeUnit.MILLISECONDS).build()
 
     private fun probe(host: String, port: Int): NodeRedHit? {
-        try { java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 300) } } catch (_: Exception) { return null }
+        try { java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 200) } } catch (_: Exception) { return null }
         val url = "ws://$host:$port$PATH"
         if (handshake(url)) return NodeRedHit(url, host, true)
         // something answers on the port: is it Node-RED without the Pinscope flow?

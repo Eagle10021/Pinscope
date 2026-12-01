@@ -109,4 +109,21 @@ class NodeRedTest {
             assertTrue(none.isEmpty())
         } finally { runCatching { server.shutdown() } }
     }
+
+    @Test fun simulatorLinesReachNodeRed() {
+        val kit = KitData.parse(org.json.JSONObject(File("src/main/assets/pinscope.json").readText()))
+        val sim = Simulator(kit, IntelHex.parse(File("src/main/assets/sketches/AnalogReadSerial.hex").readText()), "AnalogReadSerial")
+        val lines = CopyOnWriteArrayList<String>()
+        sim.onSerialLine = { lines += it }
+        sim.runCycles(CLOCK / 2)
+        println("Simulator lines: " + lines.take(3))
+        assertTrue(lines.isNotEmpty())
+    }
+
+    @Test fun scanCoversTheWholeNetwork() {
+        val hosts = NodeRedFinder.localSubnetHosts()
+        println("Scan list: ${hosts.size} hosts, first ${hosts.firstOrNull()}")
+        assertTrue(hosts.isNotEmpty())
+        assertTrue(hosts.size > 254)   // this machine is on a /19
+    }
 }
