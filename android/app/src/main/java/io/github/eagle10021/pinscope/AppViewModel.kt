@@ -34,9 +34,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setNodeRed(on: Boolean, url: String) {
         nodeRedUrl = url
         prefs.edit().putBoolean("nodeRedOn", on).apply()
-        if (on) nodeRed.start(url) else nodeRed.stop()
+        if (!on) nodeRed.stop()
+        else if (url.isBlank()) nodeRed.startAuto { found -> nodeRedUrl = found }
+        else nodeRed.start(url)
     }
-    init { if (prefs.getBoolean("nodeRedOn", false) && nodeRedUrl.isNotBlank()) nodeRed.start(nodeRedUrl) }
+    init { if (prefs.getBoolean("nodeRedOn", false)) { if (nodeRedUrl.isNotBlank()) nodeRed.start(nodeRedUrl) else nodeRed.startAuto { found -> nodeRedUrl = found } } }
     // The user's own board, learned from an aligned photo
     @Volatile private var learnedMemory: BoardMemory? = null
     // Shipped ELEGOO Mega 2560 memory, used until the user teaches their own board

@@ -84,4 +84,29 @@ class NodeRedTest {
         while (!cond() && System.currentTimeMillis() < end) Thread.sleep(25)
         assertTrue("timed out", cond())
     }
+
+    @Test fun addressShorthand() {
+        assertEquals("ws://192.168.1.10:1880/pinscope", NodeRedFinder.normalize("192.168.1.10"))
+        assertEquals("ws://laptop:1881/pinscope", NodeRedFinder.normalize(" laptop:1881 "))
+        assertEquals("ws://laptop:1880/pinscope", NodeRedFinder.normalize("http://laptop:1880"))
+        assertEquals("wss://node.example.com:443/other", NodeRedFinder.normalize("https://node.example.com:443/other"))
+        assertEquals("ws://laptop:1880/pinscope", NodeRedFinder.normalize("ws://laptop"))
+        assertEquals("", NodeRedFinder.normalize("  "))
+    }
+
+    @Test fun findsNodeRedWithThePinscopeFlow() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {}))
+        server.start()
+        try {
+            val hits = kotlinx.coroutines.runBlocking { NodeRedFinder.find(port = server.port, hosts = listOf("127.0.0.1"), subnet = false) }
+            println("Found: " + hits.map { it.url + " ready=" + it.ready })
+            assertEquals(1, hits.size)
+            assertTrue(hits[0].ready)
+            assertEquals("ws://127.0.0.1:${server.port}/pinscope", hits[0].url)
+            // nothing listening: no hits
+            val none = kotlinx.coroutines.runBlocking { NodeRedFinder.find(port = 1, hosts = listOf("127.0.0.1"), subnet = false) }
+            assertTrue(none.isEmpty())
+        } finally { runCatching { server.shutdown() } }
+    }
 }

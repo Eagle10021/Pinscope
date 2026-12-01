@@ -8,7 +8,7 @@ one line of JSON text.
 
 1. In Node-RED, import `tools/node-red/pinscope-flow.json` (Menu > Import). It has a WebSocket listener on
    `/pinscope`, debug nodes for what arrives, and buttons that send commands. Deploy it.
-2. In Pinscope open **Bench > Node-RED**, enter `ws://<address of the Node-RED computer>:1880/pinscope`
+2. In Pinscope open **Bench > Node-RED**. It looks for Node-RED on this computer and the local network by itself (Find Node-RED, or leave the address empty and switch it on). To type an address, a name or IP is enough (`laptop`, `192.168.1.10`); `ws://<address>:1880/pinscope` also works
    and switch it on. On the same computer use `ws://localhost:1880/pinscope`. Over Tailscale use the machine
    name. Pinscope reconnects by itself and remembers the address.
 3. Connect the board on the Bench as usual. Serial mode forwards what the sketch prints. Firmata mode also

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit
 
 sealed interface NodeRedState {
     data object Off : NodeRedState
+    data object Searching : NodeRedState
     data class Connecting(val url: String) : NodeRedState
     data class Connected(val url: String) : NodeRedState
     data class Retrying(val url: String, val reason: String) : NodeRedState
@@ -47,9 +49,10 @@ class NodeRedLink(
     private var job: Job? = null
 
     // Connects (and keeps reconnecting every few seconds) until stop() is called
-    fun start(url: String) {
+    fun start(rawUrl: String) {
         stop()
-        val request = runCatching { Request.Builder().url(url.trim()).build() }.getOrNull()
+        val url = NodeRedFinder.normalize(rawUrl)
+        val request = runCatching { Request.Builder().url(url).build() }.getOrNull()
         if (request == null) { _state.value = NodeRedState.Invalid("That is not a valid address. Try ws://192.168.1.10:1880/pinscope"); return }
         job = scope.launch(Dispatchers.IO) {
             while (isActive) {
@@ -69,6 +72,20 @@ class NodeRedLink(
                 val why = try { closed.await() } finally { forwarding.cancel(); ws.cancel(); socket = null }
                 _state.value = NodeRedState.Retrying(url, why)
                 delay(3000)
+            }
+        }
+    }
+
+    // No address needed: looks for Node-RED on this computer and the local network, then connects to the first one
+    // that has the Pinscope flow. Keeps looking every few seconds until it finds one. `onFound` gets the address.
+    fun startAuto(onFound: (String) -> Unit = {}) {
+        stop()
+        job = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                _state.value = NodeRedState.Searching
+                val hit = NodeRedFinder.find().firstOrNull { it.ready }
+                if (hit != null) { onFound(hit.url); start(hit.url); return@launch }
+                delay(4000)
             }
         }
     }
@@ -185,5 +202,83 @@ class NodeRedLink(
             "disconnect" -> { bench.disconnect(); ack(true) }
             else -> ack(false, "unknown command")
         }
+    }
+}
+
+class NodeRedHit(val url: String, val host: String, val ready: Boolean)
+
+// Works out the WebSocket address from whatever was typed, and finds Node-RED on the network
+object NodeRedFinder {
+    const val PORT = 1880
+    const val PATH = "/pinscope"
+
+    // "192.168.1.10", "laptop:1881", "http://laptop:1880" and "ws://laptop:1880/other" all become full addresses
+    fun normalize(input: String): String {
+        var t = input.trim()
+        if (t.isEmpty()) return t
+        t = t.replace(Regex("^https://", RegexOption.IGNORE_CASE), "wss://").replace(Regex("^http://", RegexOption.IGNORE_CASE), "ws://")
+        if (!t.startsWith("ws://", true) && !t.startsWith("wss://", true)) t = "ws://$t"
+        val scheme = t.substringBefore("://").lowercase()
+        val rest = t.substringAfter("://")
+        val hostPort = rest.substringBefore('/')
+        val path = rest.substring(hostPort.length)
+        val hp = if (':' in hostPort) hostPort else "$hostPort:$PORT"
+        return "$scheme://$hp" + if (path.isEmpty() || path == "/") PATH else path
+    }
+
+    // This computer first, then the other addresses on the same /24 network as each of its own
+    fun localSubnetHosts(): List<String> {
+        val out = LinkedHashSet<String>()
+        runCatching {
+            for (nic in java.net.NetworkInterface.getNetworkInterfaces().toList()) {
+                if (!nic.isUp || nic.isLoopback) continue
+                for (ia in nic.interfaceAddresses) {
+                    val a = ia.address as? java.net.Inet4Address ?: continue
+                    val b = a.address.map { it.toInt() and 0xFF }
+                    val tailscale = b[0] == 100 && b[1] in 64..127
+                    if (tailscale || ia.networkPrefixLength >= 30 || b[0] == 169) continue
+                    for (i in 1..254) if (i != b[3]) out += "${b[0]}.${b[1]}.${b[2]}.$i"
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    // Looks for Node-RED on port 1880. A hit is "ready" when it also has the Pinscope WebSocket path.
+    suspend fun find(
+        port: Int = PORT, hosts: List<String> = listOf("127.0.0.1"), subnet: Boolean = true,
+        onHit: (NodeRedHit) -> Unit = {},
+    ): List<NodeRedHit> = kotlinx.coroutines.coroutineScope {
+        val targets = LinkedHashSet<String>().apply { addAll(hosts); if (subnet) addAll(localSubnetHosts()) }
+        val gate = kotlinx.coroutines.sync.Semaphore(64)
+        val found = java.util.concurrent.CopyOnWriteArrayList<NodeRedHit>()
+        targets.map { h -> async(Dispatchers.IO) { gate.acquire(); try { probe(h, port)?.let { found += it; onHit(it) } } finally { gate.release() } } }
+            .forEach { it.await() }
+        found.sortedWith(compareByDescending<NodeRedHit> { it.ready }.thenBy { it.host })
+    }
+
+    private val probeClient = OkHttpClient.Builder().connectTimeout(1500, TimeUnit.MILLISECONDS).readTimeout(1500, TimeUnit.MILLISECONDS).build()
+
+    private fun probe(host: String, port: Int): NodeRedHit? {
+        try { java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 300) } } catch (_: Exception) { return null }
+        val url = "ws://$host:$port$PATH"
+        if (handshake(url)) return NodeRedHit(url, host, true)
+        // something answers on the port: is it Node-RED without the Pinscope flow?
+        val isNodeRed = runCatching {
+            probeClient.newCall(Request.Builder().url("http://$host:$port/").build()).execute().use { it.body?.string()?.contains("Node-RED", true) == true }
+        }.getOrDefault(false)
+        return if (isNodeRed) NodeRedHit(url, host, false) else null
+    }
+
+    private fun handshake(url: String): Boolean {
+        val done = java.util.concurrent.CountDownLatch(1)
+        var ok = false
+        val ws = probeClient.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { ok = true; done.countDown() }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { done.countDown() }
+        })
+        done.await(2, TimeUnit.SECONDS)
+        ws.cancel()
+        return ok
     }
 }
